@@ -376,6 +376,8 @@ python -m cognivance run kpi_overview \
   --url "postgresql+psycopg2://junyi_reader.<ref>:<pass>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require"
 ```
 
+Thêm `--lang vi` trước tên lệnh để in câu hỏi và mô tả bảng bằng tiếng Việt, ví dụ `python -m cognivance --lang vi context dim_user`.
+
 Mã thoát: `0` khi thành công, `1` khi `validate` tìm ra lỗi, `2` khi template hoặc tham số không hợp lệ.
 
 ## Dashboard
@@ -394,6 +396,19 @@ Mã thoát: `0` khi thành công, `1` khi `validate` tìm ra lỗi, `2` khi temp
 | Bài tập khó nhất, lọc theo cấp học và số lượt tối thiểu | `hardest_exercises` |
 | Data dictionary | `ContextRegistry.describe()` cho từng bảng |
 
+### Chuyển ngôn ngữ English / Tiếng Việt
+
+Góc phải tiêu đề có nút chuyển giữa English và Tiếng Việt. Khi đổi ngôn ngữ, mọi chữ trên trang đổi theo: tiêu đề, KPI, câu hỏi của từng mục, trục và chú thích biểu đồ, tên cột trong bảng, ô lọc, và cả data dictionary. Giá trị trong dữ liệu cũng được dịch khi hiển thị (`hard` thành "Khó", `elementary` thành "Tiểu học", `Monday` thành "Thứ Hai"). Bộ lọc và phép tính vẫn dùng giá trị gốc, nên số liệu ở hai ngôn ngữ giống nhau.
+
+Ngôn ngữ đang chọn được lưu trên URL, nên link `http://localhost:8501/?lang=vi` mở thẳng bản tiếng Việt. Không có tham số thì trang mở bằng tiếng Anh.
+
+Bản dịch nằm ở hai chỗ:
+
+- [cognivance/i18n.py](cognivance/i18n.py): chuỗi giao diện (`UI`), tên cột khi hiển thị (`FIELDS`) và giá trị dữ liệu (`VALUES`).
+- [registry/translations/vi.yml](registry/translations/vi.yml): câu hỏi và mô tả của từng template, grain và mô tả cột của từng bảng, nội dung caveat.
+
+Tiếng Anh trong `context_registry.yml` và `question_templates.yml` vẫn là bản gốc. Khóa nào thiếu bản dịch thì hiển thị tiếng Anh. Test trong [tests/test_i18n.py](tests/test_i18n.py) fail nếu thêm template, bảng, cột hoặc caveat mà chưa dịch, hoặc nếu bản dịch còn trỏ tới khóa đã bị xóa. Muốn thêm ngôn ngữ khác: thêm mã vào `LANGUAGES`, thêm bản dịch vào `UI`, `FIELDS`, `VALUES`, và tạo `registry/translations/<mã>.yml`.
+
 ## Kiểm thử và CI
 
 ```bash
@@ -408,7 +423,8 @@ Bộ test không cần database. Nó kiểm tra:
 - registry có đủ mọi model marts của dbt, và cột khai báo khớp với cột model SELECT ra;
 - render template điền mặc định, ép kiểu tham số, và từ chối giá trị ngoài `enum`, `min`, `max`, sai kiểu hoặc không khai báo;
 - `::TEXT` không bị hiểu nhầm là tham số;
-- các lệnh CLI trả đúng mã thoát.
+- các lệnh CLI trả đúng mã thoát;
+- mọi chuỗi giao diện có đủ hai ngôn ngữ, và `vi.yml` dịch đủ template, bảng, cột, caveat.
 
 GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) chạy `validate`, `pytest` và compile `app.py` cùng DAG ở mỗi lần push và pull request.
 
@@ -420,11 +436,13 @@ GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) chạy `va
 ├── cognivance/
 │   ├── __init__.py
 │   ├── __main__.py                # CLI: list, show, validate, context, run
+│   ├── i18n.py                    # Chuỗi English/Tiếng Việt và bộ dịch
 │   ├── registry.py                # ContextRegistry: đọc và kiểm tra context_registry.yml
 │   └── templates.py               # TemplateCatalog: đọc, bind tham số, kiểm tra template
 ├── registry/
 │   ├── context_registry.yml       # Bảng, cột, metric, quan hệ, caveat
-│   └── question_templates.yml     # Câu hỏi phân tích và SQL có tham số
+│   ├── question_templates.yml     # Câu hỏi phân tích và SQL có tham số
+│   └── translations/vi.yml        # Bản dịch tiếng Việt cho registry và template
 ├── dags/
 │   └── ingestion_junyi_dag.py     # Migration → MinIO → COPY vào Postgres → dbt run
 ├── migrations/
@@ -437,6 +455,7 @@ GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) chạy `va
 │       ├── staging/               # sources.yml + stg_* (view)
 │       └── marts/                 # dim_* và fct_* (bảng)
 ├── tests/
+│   ├── test_i18n.py
 │   └── test_registry_and_templates.py
 ├── data/                          # Đặt CSV ở đây (git-ignored)
 ├── .github/workflows/ci.yml

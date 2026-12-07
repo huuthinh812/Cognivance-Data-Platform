@@ -6,6 +6,7 @@ import argparse
 import os
 import sys
 
+from cognivance.i18n import LANGUAGES, template_text
 from cognivance.registry import load_registry
 from cognivance.templates import TemplateError, load_templates
 
@@ -23,7 +24,7 @@ def _parse_params(pairs: list[str]) -> dict:
 def cmd_list(args) -> int:
     for t in load_templates():
         params = ", ".join(f"{p.name}={p.default}" for p in t.params.values())
-        print(f"{t.id:<24} {t.question}" + (f"  [{params}]" if params else ""))
+        print(f"{t.id:<24} {template_text(t, 'question', args.lang)}" + (f"  [{params}]" if params else ""))
     return 0
 
 
@@ -31,7 +32,7 @@ def cmd_show(args) -> int:
     catalog, registry = load_templates(), load_registry()
     t = catalog.get(args.template_id)
     sql, params = catalog.render(t.id, **_parse_params(args.param))
-    print(f"-- {t.question}\n-- tables: {', '.join(t.tables)}")
+    print(f"-- {template_text(t, 'question', args.lang)}\n-- tables: {', '.join(t.tables)}")
     for caveat_id in t.caveats:
         print(f"-- caveat: {' '.join(registry.caveats[caveat_id].text.split())}")
     print(f"-- params: {params}\n{sql}")
@@ -52,7 +53,7 @@ def cmd_validate(args) -> int:
 def cmd_context(args) -> int:
     registry = load_registry()
     names = args.tables or list(registry.tables)
-    print("\n\n".join(registry.describe(n) for n in names))
+    print("\n\n".join(registry.describe(n, args.lang) for n in names))
     return 0
 
 
@@ -70,7 +71,13 @@ def cmd_run(args) -> int:
 
 
 def main(argv=None) -> int:
+    # Windows consoles default to a legacy code page that cannot print Vietnamese
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+
     parser = argparse.ArgumentParser(prog="cognivance", description=__doc__)
+    parser.add_argument("--lang", choices=list(LANGUAGES), default="en", help="Output language (en or vi)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("list", help="List question templates").set_defaults(func=cmd_list)

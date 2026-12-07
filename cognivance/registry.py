@@ -92,22 +92,35 @@ class ContextRegistry:
         table, column = ref.split(".", 1)
         return table in self.tables and column in self.tables[table].columns
 
-    def describe(self, table_name: str) -> str:
-        """Markdown description of a table, for docs, analysts or an LLM prompt."""
-        t = self.table(table_name)
+    def describe(self, table_name: str, lang: str = "en") -> str:
+        """Markdown description of a table, for docs, analysts or an LLM prompt.
+
+        `lang` picks a translation overlay from registry/translations/; missing text falls back to English.
+        """
+        from cognivance.i18n import overlay, t as label
+
+        tbl = self.table(table_name)
+        tr = overlay(lang)
+        tr_table = tr.get("tables", {}).get(table_name, {})
+        tr_columns = tr_table.get("columns", {})
+        tr_caveats = tr.get("caveats", {})
+
         lines = [
-            f"### {t.qualified_name} ({t.kind})",
-            f"Grain: {t.grain}",
-            f"Built from: {t.built_from}",
+            f"### {tbl.qualified_name} ({tbl.kind})",
+            f"{label('grain', lang)}: {tr_table.get('grain') or tbl.grain}",
+            f"{label('built_from', lang)}: {tbl.built_from}",
             "",
-            "| Column | Type | Description |",
+            f"| {label('col_column', lang)} | {label('col_type', lang)} | {label('col_description', lang)} |",
             "|---|---|---|",
         ]
-        lines += [f"| {c.name} | {c.type} | {c.description} |" for c in t.columns.values()]
+        lines += [
+            f"| {c.name} | {c.type} | {tr_columns.get(c.name) or c.description} |"
+            for c in tbl.columns.values()
+        ]
         notes = self.caveats_for(table_name)
         if notes:
-            lines += ["", "Caveats:"]
-            lines += [f"- {c.text.strip()}" for c in notes]
+            lines += ["", f"{label('caveats', lang)}:"]
+            lines += [f"- {' '.join((tr_caveats.get(c.id) or c.text).split())}" for c in notes]
         return "\n".join(lines)
 
 

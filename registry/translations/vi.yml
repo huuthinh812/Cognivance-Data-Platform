@@ -1,0 +1,107 @@
+# Vietnamese overlay for context_registry.yml and question_templates.yml.
+# English stays the source of truth; any key missing here falls back to English.
+# tests/test_i18n.py checks that every template, table, column and caveat is translated.
+
+language: vi
+
+templates:
+  kpi_overview:
+    question: Các con số tổng quan của mọi lượt làm bài là gì?
+    description: Tổng lượt làm, thời gian trung bình, số gợi ý trung bình và tỉ lệ đúng ngay lần đầu.
+  effort_by_difficulty:
+    question: Mỗi mức độ khó tốn bao nhiêu lượt thử và gợi ý?
+    description: Số lần thử và số gợi ý trung bình theo độ khó của bài tập.
+  activity_by_hour:
+    question: Học sinh hoạt động nhiều nhất vào giờ nào trong ngày?
+    description: Số lượt làm bài theo từng giờ trong ngày (giờ Đài Loan).
+  activity_by_weekday:
+    question: Ngày nào trong tuần có nhiều lượt luyện tập nhất?
+    description: Số lượt làm bài và tỉ lệ đúng lần đầu theo thứ trong tuần (ISO).
+  performance_by_stage:
+    question: Kết quả thay đổi thế nào theo cấp học?
+    description: Số lượt, số lần thử, thời gian và tỉ lệ đúng lần đầu theo cấp học.
+  attempts_distribution:
+    question: Học sinh làm đúng ngay lần đầu thường xuyên đến mức nào, và khi chưa đúng thì thử bao nhiêu lần?
+    description: >
+      Số bài theo số lần thử (1..max_bucket, nhóm cuối là "N+") và kết quả lần đầu.
+      Bỏ các dòng không nộp câu trả lời nào.
+  hardest_exercises:
+    question: Bài tập nào có tỉ lệ đúng lần đầu thấp nhất?
+    description: Xếp bài tập theo tỉ lệ đúng lần đầu, bỏ qua bài có quá ít lượt làm.
+  performance_by_grade:
+    question: Học sinh lớp lớn hơn có làm đúng ngay lần đầu nhiều hơn không?
+    description: Tỉ lệ đúng lần đầu, thời gian và số gợi ý theo lớp.
+
+tables:
+  fct_student_problem_attempts:
+    grain: Mỗi dòng là một bài toán mà một học sinh đã làm (một dòng của Log_Problem).
+    columns:
+      user_sk: Khóa ngoại tới dim_user.user_sk (MD5 của user_id).
+      content_sk: Khóa ngoại tới dim_content.content_sk (MD5 của content_id).
+      date_sk: Khóa ngoại tới dim_date.date_sk, dạng YYYYMMDD.
+      time_sk: Khóa ngoại tới dim_time.time_sk, giờ trong ngày 0-23.
+      problem_instance_id: "Degenerate dimension: upid của bài toán."
+      problem_number: Vị trí của bài toán trong phiên làm bài tập.
+      time_taken_seconds: Tổng số giây làm bài. Giá trị thiếu thành 0.
+      attempts_count: Số lần nộp câu trả lời. Giá trị thiếu thành 1; 0 nghĩa là chưa nộp lần nào.
+      hints_count: Số gợi ý đã dùng. Giá trị thiếu thành 0.
+      is_correct: "Cờ của Junyi: đúng ở LẦN ĐẦU và KHÔNG dùng gợi ý. Không có nghĩa là 'cuối cùng đã giải được'."
+      is_hint_used: Đúng khi đã mở ít nhất một gợi ý.
+      is_first_attempt_correct: "Cột suy ra: is_correct AND attempts_count = 1 AND hints_count = 0."
+  dim_user:
+    grain: Mỗi dòng là một học sinh.
+    columns:
+      user_sk: Surrogate key, MD5(user_id).
+      user_id: Khóa tự nhiên (uuid trong dữ liệu gốc).
+      gender: Giới tính tự khai, có thể NULL.
+      user_grade: Lớp đang học, có thể NULL.
+      user_city: Mã thành phố, có thể NULL.
+      total_points: Điểm thưởng trên nền tảng, 0 nếu thiếu.
+      total_badges: Số huy hiệu, 0 nếu thiếu.
+      has_teacher: Đúng khi học sinh được gắn với ít nhất một giáo viên.
+      is_self_coach: Đúng khi học sinh tự kèm cặp chính mình.
+      first_login_date: Ngày đăng nhập đầu tiên (giờ Đài Loan).
+  dim_content:
+    grain: Mỗi dòng là một bài tập.
+    columns:
+      content_sk: Surrogate key, MD5(content_id).
+      content_id: Khóa tự nhiên (ucid trong dữ liệu gốc).
+      content_name: Tên bài tập dễ đọc.
+      content_kind: Loại nội dung, ví dụ Exercise.
+      difficulty: "Nhãn độ khó (easy, normal, hard, unset). NULL hiển thị là 'Chưa phân loại'."
+      subject_area: Môn học, ví dụ math.
+      learning_stage: "Cấp học: elementary (tiểu học), junior (THCS), senior (THPT). NULL hiển thị là 'Không rõ'."
+      level1_id: Cây chương trình, cấp 1.
+      level2_id: Cây chương trình, cấp 2.
+      level3_id: Cây chương trình, cấp 3.
+      level4_id: Cây chương trình, cấp 4.
+  dim_date:
+    grain: Mỗi dòng là một ngày, từ 2015-01-01 đến 2025-12-31.
+    columns:
+      date_sk: Surrogate key, YYYYMMDD.
+      full_date: Ngày.
+      year: Năm.
+      quarter: Quý 1-4.
+      month: Tháng 1-12.
+      month_name: Tên tháng.
+      day_of_month: Ngày trong tháng 1-31.
+      day_of_week: Thứ trong tuần theo ISO, 1 = thứ Hai.
+      day_name: Tên thứ.
+      is_weekend: Thứ Bảy hoặc Chủ nhật.
+  dim_time:
+    grain: Mỗi dòng là một giờ trong ngày.
+    columns:
+      time_sk: Surrogate key, giờ 0-23.
+      hour_24: Giờ 0-23.
+      hour_12: "Nhãn giờ, ví dụ '01 PM'."
+      am_pm: AM hoặc PM.
+      day_part: Sáng (6-11), chiều (12-17), tối (18-23), đêm (0-5).
+
+caveats:
+  is_correct_semantics: >
+    is_correct nghĩa là đúng ngay lần đầu và không dùng gợi ý. Dữ liệu không có trường nào cho biết
+    cuối cùng bài có được giải hay không, nên không tính được "cần bao nhiêu lần thử để giải xong".
+  supabase_sample: >
+    Kho Supabase chỉ chứa N dòng đầu của Log_Problem (SUPABASE_LOG_PROBLEM_ROW_LIMIT, mặc định 500.000).
+    Số tuyệt đối ở đó không so được với kho local đầy đủ; các tỉ lệ thì gần nhau.
+  zero_attempts: Dòng có attempts_count = 0 là chưa nộp câu trả lời và thường bị lọc bỏ.
