@@ -1,0 +1,156 @@
+# Question templates: analytical questions mapped to parameterized SQL over the marts.
+#
+# Rules (enforced by cognivance.templates and the test suite):
+#   - `tables` lists every marts table the SQL touches; each must exist in context_registry.yml.
+#   - `metrics` (optional) names registry metrics the template computes.
+#   - Parameters are bound with SQLAlchemy `:name` placeholders, never string-formatted.
+#   - Each parameter declares a type (int | str | bool) and optional default, enum, min, max.
+
+version: 1
+templates:
+
+  kpi_overview:
+    question: What are the headline numbers for all problem attempts?
+    description: Total interactions, average time, average hints and first-attempt success.
+    tables: [fct_student_problem_attempts]
+    metrics: [total_attempts, avg_time_seconds, avg_hints, pct_first_attempt_correct]
+    sql: |
+      SELECT
+          COUNT(*) AS total_attempts,
+          ROUND(AVG(time_taken_seconds), 1) AS avg_time_seconds,
+          ROUND(AVG(hints_count), 2) AS avg_hints,
+          ROUND(AVG(CASE WHEN is_first_attempt_correct THEN 1.0 ELSE 0.0 END) * 100, 1) AS pct_first_attempt_correct
+      FROM marts.fct_student_problem_attempts
+
+  effort_by_difficulty:
+    question: How much effort (attempts, hints) does each difficulty level take?
+    description: Average attempts and hints per exercise difficulty.
+    tables: [fct_student_problem_attempts, dim_content]
+    metrics: [avg_attempts, avg_hints]
+    sql: |
+      SELECT
+          COALESCE(c.difficulty, 'Unclassified') AS difficulty,
+          ROUND(AVG(f.attempts_count), 2) AS avg_attempts,
+          ROUND(AVG(f.hints_count), 2) AS avg_hints
+      FROM marts.fct_student_problem_attempts f
+      JOIN marts.dim_content c ON f.content_sk = c.content_sk
+      GROUP BY c.difficulty
+      ORDER BY avg_attempts DESC
+
+  activity_by_hour:
+    question: At what time of day are students most active?
+    description: Problem attempts per hour of the day (Taiwan time).
+    tables: [fct_student_problem_attempts, dim_time]
+    metrics: [total_attempts]
+    sql: |
+      SELECT
+          t.hour_24,
+          t.hour_12,
+          t.day_part,
+          COUNT(*) AS total_attempts
+      FROM marts.fct_student_problem_attempts f
+      JOIN marts.dim_time t ON f.time_sk = t.time_sk
+      GROUP BY t.hour_24, t.hour_12, t.day_part
+      ORDER BY t.hour_24
+
+  activity_by_weekday:
+    question: Which days of the week see the most practice?
+    description: Problem attempts and first-attempt success per ISO weekday.
+    tables: [fct_student_problem_attempts, dim_date]
+    metrics: [total_attempts, pct_first_attempt_correct]
+    sql: |
+      SELECT
+          d.day_of_week,
+          d.day_name,
+          d.is_weekend,
+          COUNT(*) AS total_attempts,
+          ROUND(AVG(CASE WHEN f.is_first_attempt_correct THEN 1.0 ELSE 0.0 END) * 100, 1) AS pct_first_attempt_correct
+      FROM marts.fct_student_problem_attempts f
+      JOIN marts.dim_date d ON f.date_sk = d.date_sk
+      GROUP BY d.day_of_week, d.day_name, d.is_weekend
+      ORDER BY d.day_of_week
+
+  performance_by_stage:
+    question: How does performance change across learning stages?
+    description: Volume, attempts, time and first-attempt success per learning stage.
+    tables: [fct_student_problem_attempts, dim_content]
+    metrics: [total_attempts, avg_attempts, avg_time_seconds, pct_first_attempt_correct]
+    sql: |
+      SELECT
+          COALESCE(c.learning_stage, 'Unknown') AS learning_stage,
+          COUNT(*) AS total_problems_attempted,
+          ROUND(AVG(f.attempts_count), 2) AS avg_attempts,
+          ROUND(AVG(f.time_taken_seconds), 1) AS avg_time_seconds,
+          ROUND(AVG(CASE WHEN f.is_first_attempt_correct THEN 1.0 ELSE 0.0 END) * 100, 1) AS pct_first_attempt_correct
+      FROM marts.fct_student_problem_attempts f
+      JOIN marts.dim_content c ON f.content_sk = c.content_sk
+      GROUP BY c.learning_stage
+      ORDER BY total_problems_attempted DESC
+
+  attempts_distribution:
+    question: How often do students get a problem right on the first try, and how many attempts do they make when they don't?
+    description: >
+      Problems bucketed by attempts (1..max_bucket, last bucket is "N+") and first-attempt outcome.
+      Rows with no submitted answer are excluded.
+    tables: [fct_student_problem_attempts]
+    caveats: [is_correct_semantics, zero_attempts]
+    params:
+      max_bucket: {type: int, default: 5, min: 2, max: 20, description: Attempts at or above this value share one bucket.}
+    sql: |
+      SELECT
+          CASE
+              WHEN attempts_count >= :max_bucket THEN CAST(:max_bucket AS TEXT) || '+'
+              ELSE attempts_count::TEXT
+          END AS attempts,
+          LEAST(attempts_count, :max_bucket) AS sort_order,
+          CASE WHEN is_correct THEN 'Correct on 1st attempt' ELSE 'Missed 1st attempt or used hints' END AS outcome,
+          COUNT(*) AS total_problems,
+          SUM(attempts_count) AS sum_attempts
+      FROM marts.fct_student_problem_attempts
+      WHERE attempts_count >= 1
+      GROUP BY 1, 2, 3
+      ORDER BY sort_order, outcome
+
+  hardest_exercises:
+    question: Which exercises have the lowest first-attempt success?
+    description: Exercises ranked by first-attempt success, ignoring those with too few attempts.
+    tables: [fct_student_problem_attempts, dim_content]
+    metrics: [total_attempts, pct_first_attempt_correct, avg_hints]
+    params:
+      learning_stage: {type: str, default: all, enum: [all, elementary, junior, senior], description: Restrict to one stage, or all.}
+      min_attempts:   {type: int, default: 1000, min: 1, description: Skip exercises with fewer problem rows than this.}
+      limit:          {type: int, default: 20, min: 1, max: 200, description: Number of exercises to return.}
+    sql: |
+      SELECT
+          c.content_name,
+          COALESCE(c.difficulty, 'Unclassified') AS difficulty,
+          COALESCE(c.learning_stage, 'Unknown') AS learning_stage,
+          COUNT(*) AS total_attempts,
+          ROUND(AVG(CASE WHEN f.is_first_attempt_correct THEN 1.0 ELSE 0.0 END) * 100, 1) AS pct_first_attempt_correct,
+          ROUND(AVG(f.hints_count), 2) AS avg_hints
+      FROM marts.fct_student_problem_attempts f
+      JOIN marts.dim_content c ON f.content_sk = c.content_sk
+      WHERE (:learning_stage = 'all' OR c.learning_stage = :learning_stage)
+      GROUP BY c.content_name, c.difficulty, c.learning_stage
+      HAVING COUNT(*) >= :min_attempts
+      ORDER BY pct_first_attempt_correct ASC, total_attempts DESC
+      LIMIT :limit
+
+  performance_by_grade:
+    question: Do students in higher grades get more problems right on the first try?
+    description: First-attempt success, time and hints per school grade.
+    tables: [fct_student_problem_attempts, dim_user]
+    metrics: [total_attempts, pct_first_attempt_correct, avg_time_seconds, avg_hints]
+    sql: |
+      SELECT
+          u.user_grade,
+          COUNT(DISTINCT u.user_sk) AS students,
+          COUNT(*) AS total_attempts,
+          ROUND(AVG(CASE WHEN f.is_first_attempt_correct THEN 1.0 ELSE 0.0 END) * 100, 1) AS pct_first_attempt_correct,
+          ROUND(AVG(f.time_taken_seconds), 1) AS avg_time_seconds,
+          ROUND(AVG(f.hints_count), 2) AS avg_hints
+      FROM marts.fct_student_problem_attempts f
+      JOIN marts.dim_user u ON f.user_sk = u.user_sk
+      WHERE u.user_grade IS NOT NULL
+      GROUP BY u.user_grade
+      ORDER BY u.user_grade

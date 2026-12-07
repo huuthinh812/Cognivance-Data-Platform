@@ -1,0 +1,158 @@
+# Context registry: the single description of what lives in the warehouse.
+#
+# Every question template must reference tables, columns and metrics declared here
+# (checked by `python -m cognivance validate` and by the test suite). Dashboards,
+# docs and any LLM/analyst tooling read meaning from this file instead of guessing
+# from column names.
+
+version: 1
+dataset:
+  name: junyi_academy_learning_activity
+  source: https://www.kaggle.com/datasets/junyiacademy/learning-activity-public-dataset-by-junyi-academy
+  period: "2018-08 to 2019-07"
+  timezone: Asia/Taipei
+  description: >
+    Problem-level telemetry from Junyi Academy, a Taiwanese online learning platform:
+    about 16M problem attempts by about 72K students over 1,330 exercises.
+
+layers:
+  raw:
+    schema: raw
+    materialization: table (loaded by Airflow COPY)
+    description: Exact copy of the CSV files. Every column is TEXT so a load never rejects a row.
+  staging:
+    schema: staging
+    materialization: view (dbt)
+    description: One-to-one cleanup of raw tables. Casts types, maps '' to NULL, 'True'/'False' to booleans, renames columns.
+  marts:
+    schema: marts
+    materialization: table (dbt)
+    description: Star schema queried by the dashboard and the question templates.
+
+tables:
+  fct_student_problem_attempts:
+    schema: marts
+    kind: fact
+    grain: One row per problem a student worked on (one row of Log_Problem).
+    built_from: staging.stg_log_problem
+    columns:
+      user_sk:            {type: text,    description: "FK to dim_user.user_sk (MD5 of user_id)."}
+      content_sk:         {type: text,    description: "FK to dim_content.content_sk (MD5 of content_id)."}
+      date_sk:            {type: integer, description: "FK to dim_date.date_sk, formatted YYYYMMDD."}
+      time_sk:            {type: integer, description: "FK to dim_time.time_sk, hour of day 0-23."}
+      problem_instance_id: {type: text,   description: "Degenerate dimension: upid of the problem instance."}
+      problem_number:     {type: integer, description: "Position of the problem inside the exercise session."}
+      time_taken_seconds: {type: numeric, description: "Total seconds spent on the problem. Missing values become 0."}
+      attempts_count:     {type: integer, description: "Number of answer submissions. Missing values become 1; 0 means no answer was submitted."}
+      hints_count:        {type: integer, description: "Number of hints used. Missing values become 0."}
+      is_correct:         {type: boolean, description: "Junyi's flag: correct on the FIRST attempt WITHOUT hints. It does not mean 'eventually solved'."}
+      is_hint_used:       {type: boolean, description: "True when at least one hint was opened."}
+      is_first_attempt_correct: {type: boolean, description: "Derived: is_correct AND attempts_count = 1 AND hints_count = 0."}
+
+  dim_user:
+    schema: marts
+    kind: dimension
+    grain: One row per student.
+    built_from: staging.stg_info_user_data
+    columns:
+      user_sk:          {type: text,    description: "Surrogate key, MD5(user_id)."}
+      user_id:          {type: text,    description: "Natural key (uuid in the source)."}
+      gender:           {type: text,    description: "Self-reported gender, nullable."}
+      user_grade:       {type: integer, description: "School grade, nullable."}
+      user_city:        {type: text,    description: "City code, nullable."}
+      total_points:     {type: bigint,  description: "Gamification points, 0 when missing."}
+      total_badges:     {type: integer, description: "Badges earned, 0 when missing."}
+      has_teacher:      {type: boolean, description: "True when the student is linked to at least one teacher."}
+      is_self_coach:    {type: boolean, description: "True when the student coaches themself."}
+      first_login_date: {type: date,    description: "First login date (Taiwan time)."}
+
+  dim_content:
+    schema: marts
+    kind: dimension
+    grain: One row per exercise.
+    built_from: staging.stg_info_content
+    columns:
+      content_sk:     {type: text, description: "Surrogate key, MD5(content_id)."}
+      content_id:     {type: text, description: "Natural key (ucid in the source)."}
+      content_name:   {type: text, description: "Human readable exercise name."}
+      content_kind:   {type: text, description: "Content type, e.g. Exercise."}
+      difficulty:     {type: text, description: "Difficulty label (easy, normal, hard, unset). NULL shown as 'Unclassified'."}
+      subject_area:   {type: text, description: "Subject, e.g. math."}
+      learning_stage: {type: text, description: "School stage: elementary, junior, senior. NULL shown as 'Unknown'."}
+      level1_id:      {type: text, description: "Curriculum taxonomy level 1."}
+      level2_id:      {type: text, description: "Curriculum taxonomy level 2."}
+      level3_id:      {type: text, description: "Curriculum taxonomy level 3."}
+      level4_id:      {type: text, description: "Curriculum taxonomy level 4."}
+
+  dim_date:
+    schema: marts
+    kind: dimension
+    grain: One row per calendar day, 2015-01-01 to 2025-12-31.
+    built_from: generate_series
+    columns:
+      date_sk:      {type: integer, description: "Surrogate key, YYYYMMDD."}
+      full_date:    {type: date,    description: "Calendar date."}
+      year:         {type: integer, description: "Year."}
+      quarter:      {type: integer, description: "Quarter 1-4."}
+      month:        {type: integer, description: "Month 1-12."}
+      month_name:   {type: text,    description: "Month name."}
+      day_of_month: {type: integer, description: "Day 1-31."}
+      day_of_week:  {type: integer, description: "ISO day of week, 1 = Monday."}
+      day_name:     {type: text,    description: "Day name."}
+      is_weekend:   {type: boolean, description: "Saturday or Sunday."}
+
+  dim_time:
+    schema: marts
+    kind: dimension
+    grain: One row per hour of the day.
+    built_from: generate_series
+    columns:
+      time_sk:  {type: integer, description: "Surrogate key, hour 0-23."}
+      hour_24:  {type: integer, description: "Hour 0-23."}
+      hour_12:  {type: text,    description: "Hour label like '01 PM'."}
+      am_pm:    {type: text,    description: "AM or PM."}
+      day_part: {type: text,    description: "Morning (6-11), Afternoon (12-17), Evening (18-23), Night (0-5)."}
+
+relationships:
+  - {from: fct_student_problem_attempts.user_sk,    to: dim_user.user_sk}
+  - {from: fct_student_problem_attempts.content_sk, to: dim_content.content_sk}
+  - {from: fct_student_problem_attempts.date_sk,    to: dim_date.date_sk}
+  - {from: fct_student_problem_attempts.time_sk,    to: dim_time.time_sk}
+
+metrics:
+  total_attempts:
+    description: Number of problem rows (interactions).
+    sql: COUNT(*)
+    table: fct_student_problem_attempts
+  avg_time_seconds:
+    description: Average seconds spent per problem.
+    sql: AVG(time_taken_seconds)
+    table: fct_student_problem_attempts
+  avg_attempts:
+    description: Average answer submissions per problem.
+    sql: AVG(attempts_count)
+    table: fct_student_problem_attempts
+  avg_hints:
+    description: Average hints used per problem.
+    sql: AVG(hints_count)
+    table: fct_student_problem_attempts
+  pct_first_attempt_correct:
+    description: Share of problems solved on the first attempt without hints, in percent.
+    sql: AVG(CASE WHEN is_first_attempt_correct THEN 1.0 ELSE 0.0 END) * 100
+    table: fct_student_problem_attempts
+
+caveats:
+  - id: is_correct_semantics
+    applies_to: [fct_student_problem_attempts.is_correct, fct_student_problem_attempts.is_first_attempt_correct]
+    text: >
+      is_correct means correct on the first attempt without hints. The dataset has no field
+      saying whether a problem was eventually solved, so "attempts to pass" cannot be computed.
+  - id: supabase_sample
+    applies_to: [fct_student_problem_attempts]
+    text: >
+      The Supabase warehouse holds only the first N rows of Log_Problem
+      (SUPABASE_LOG_PROBLEM_ROW_LIMIT, 500,000 by default). Absolute counts there are not
+      comparable with the full local warehouse; ratios are close.
+  - id: zero_attempts
+    applies_to: [fct_student_problem_attempts.attempts_count]
+    text: Rows with attempts_count = 0 have no submitted answer and are usually filtered out.

@@ -1,0 +1,132 @@
+name: junyi-pipeline
+
+networks:
+  de-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  minio_data:
+  airflow_home:
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: junyi-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-warehouse}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - de-network
+
+  # pgsty/silo: community fork of MinIO (official images were removed from
+  # Docker Hub in 2025). Drop-in replacement: same env vars and CLI.
+  minio:
+    image: pgsty/silo:RELEASE.2026-10-15T00-00-00Z
+    container_name: junyi-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - de-network
+
+  minio-init:
+    image: pgsty/silo:RELEASE.2026-10-15T00-00-00Z
+    container_name: junyi-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      MINIO_BUCKET: ${MINIO_BUCKET:-junyi-raw}
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD};
+      mc mb --ignore-existing local/$${MINIO_BUCKET};
+      echo Bucket ready: $${MINIO_BUCKET};
+      "
+    networks:
+      - de-network
+
+  airflow:
+    build: .
+    image: junyi-airflow:2.10.5
+    container_name: junyi-airflow
+    restart: unless-stopped
+    # airflow_home outlives the container, so a stale webserver PID file can make the
+    # webserver think it's already running; remove it before starting standalone
+    command: bash -c "rm -f /opt/airflow/airflow-webserver.pid && exec airflow standalone"
+    environment:
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:-}
+      # The entrypoint migrates the DB and creates the admin user before standalone,
+      # preventing standalone from generating a random password
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER:-admin}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-admin}
+      # Predefined connection, available as minio_s3 in DAGs
+      AIRFLOW_CONN_MINIO_S3: aws://${MINIO_ROOT_USER:-minioadmin}:${MINIO_ROOT_PASSWORD:-minioadmin}@?endpoint_url=http%3A%2F%2Fminio%3A9000
+      # Warehouses the DAG can target; each run picks one with the `target` param
+      WAREHOUSE_TARGET: ${WAREHOUSE_TARGET:-local}
+      POSTGRES_DB: ${POSTGRES_DB:-warehouse}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      LOCAL_LOG_PROBLEM_ROW_LIMIT: ${LOCAL_LOG_PROBLEM_ROW_LIMIT:-}
+      SUPABASE_HOST: ${SUPABASE_HOST:-}
+      SUPABASE_PORT: ${SUPABASE_PORT:-5432}
+      SUPABASE_DB: ${SUPABASE_DB:-postgres}
+      SUPABASE_USER: ${SUPABASE_USER:-}
+      SUPABASE_PASSWORD: ${SUPABASE_PASSWORD:-}
+      SUPABASE_SSLMODE: ${SUPABASE_SSLMODE:-require}
+      SUPABASE_LOG_PROBLEM_ROW_LIMIT: ${SUPABASE_LOG_PROBLEM_ROW_LIMIT:-500000}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      MINIO_BUCKET: ${MINIO_BUCKET:-junyi-raw}
+    ports:
+      - "${AIRFLOW_PORT:-8080}:8080"
+    volumes:
+      - airflow_home:/opt/airflow
+      - ./dags:/opt/airflow/dags
+      - ./data:/opt/airflow/data
+      - ./migrations:/opt/airflow/migrations
+      - ./dbt_project:/opt/airflow/dbt_project
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    networks:
+      - de-network

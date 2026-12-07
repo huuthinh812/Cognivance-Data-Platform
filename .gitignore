@@ -1,0 +1,15 @@
+.env
+venv/
+__pycache__/
+logs/
+data/
+
+# dbt artifacts
+target/
+dbt_packages/
+logs/
+.streamlit/secrets.toml
+
+# dbt anonymous usage ID
+dbt_project/.user.yml
+.pytest_cache/
